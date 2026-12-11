@@ -17,6 +17,7 @@ async function startServer() {
     app.listen(PORT, () => {
         console.log(`🚀 Server running on http://localhost:${PORT}`);
         console.log(`📊 API endpoint: http://localhost:${PORT}/api`);
+        require('./utils/settlement-reminders').startSettlementReminders();
     });
 }
 

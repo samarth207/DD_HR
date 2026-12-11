@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
+        .main-content { min-width: 0; }
         #salaryEffectiveGroup[hidden], #salaryReasonGroup[hidden] { display: none; }
         .input-copy-wrapper {
             display: flex;
@@ -41,6 +42,36 @@
         .copy-field-btn.copied {
             color: #48bb78;
             border-color: rgba(72,187,120,0.4);
+        }
+        #settlementForm {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+            align-items: end;
+            gap: 16px;
+            max-width: 900px;
+            margin: 20px 0;
+        }
+        #settlementForm .form-group {
+            min-width: 0;
+        }
+        #settlementForm input,
+        #settlementForm select {
+            box-sizing: border-box;
+            width: 100%;
+            min-width: 0;
+            height: 44px;
+            background: #fff;
+            color: #374151;
+            border: 1.5px solid #d1d5db;
+        }
+        #settlementForm .btn {
+            min-height: 44px;
+            justify-content: center;
+        }
+        @media (max-width: 700px) {
+            #settlementForm {
+                grid-template-columns: minmax(0, 1fr);
+            }
         }
     </style>
 </head>
@@ -95,6 +126,38 @@
                     </button>
                 </div>
             </header>
+
+            <section class="table-container" id="settlementsSection" aria-labelledby="settlementsTitle" style="padding:20px;margin-bottom:20px;">
+                <h2 id="settlementsTitle">F&amp;F Settlements</h2>
+                <p>Enter the last working day. Settlement is due 45 calendar days later. The payroll estimate must be reviewed before payment.</p>
+                <form id="settlementForm">
+                    <div class="form-group">
+                        <label for="settlementEmployee">Employee</label>
+                        <select id="settlementEmployee" required><option value="">Select employee</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="settlementDate">Last working day</label>
+                        <input type="date" id="settlementDate" required>
+                    </div>
+                    <button class="btn btn-primary" type="submit">Add settlement</button>
+                </form>
+                <p id="settlementStatus" role="status"></p>
+                <div style="overflow-x:auto;">
+                    <table class="employees-table">
+                        <thead><tr><th>Employee</th><th>Last working day</th><th>Due date</th><th>Status</th><th>Email reminder</th><th>Action</th></tr></thead>
+                        <tbody id="settlementsTableBody"></tbody>
+                    </table>
+                </div>
+                <div id="settlementDetails" hidden style="margin-top:16px;">
+                    <h3 id="settlementDetailsTitle"></h3>
+                    <p>Estimate only. Leave encashment, gratuity, notice pay and other adjustments are excluded. Recording F&amp;F does not mark payroll paid; avoid paying the same period twice.</p>
+                    <pre id="settlementBreakdown" style="white-space:pre-wrap;"></pre>
+                    <form id="settlementPayForm">
+                        <label>Actual amount paid (INR) <input type="number" id="settlementAmount" min="0" step="0.01" required></label>
+                        <button class="btn btn-primary" type="submit">Mark F&amp;F paid</button>
+                    </form>
+                </div>
+            </section>
 
             <!-- Search and Filter -->
             <div class="search-section">
@@ -462,6 +525,7 @@
     <script src="auth-guard.js"></script>
     <script>requireManagement();</script>
     <script src="script.js"></script>
+    <script src="settlements-script.js"></script>
     <script src="salary-breakup-utils.js"></script>
     <script>
         let deleteEmployeeId = null;

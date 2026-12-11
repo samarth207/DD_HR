@@ -1,5 +1,12 @@
 # DD_HR
 
+## Full and final settlements
+
+- Management can create an F&F record under **Employees > F&F Settlements**, selecting the employee and their last working day. The due date is 45 calendar days later. The date can be corrected while pending; only one settlement is supported per employee. Creating a settlement does not change employment status or access.
+- The estimate covers unpaid calendar months from the recorded hire date through the last working day. It excludes months recorded as paid in either payroll store, uses historical monthly salary and the existing payroll rules for unpaid leave, late attendance, recorded daily bonuses and paid monthly incentives, and prorates the last partial month at monthly salary / 30. Incomplete historical payroll or salary data can make the estimate inaccurate; future attendance, leave and bonuses may not yet be recorded. Leave encashment, gratuity, notice pay, advances and other adjustments are not calculated. Review payroll and any statutory or contractual amounts before payment; a leave with sandwich days crossing a calculation boundary requires reconciliation.
+- Management can record the actual F&F amount as paid at any time, including before the due date. The reviewed estimate is saved with the payment. This is a separate record and does **not** mark payroll paid or transfer money; reconcile payroll separately to avoid paying the same amount twice.
+- Due and overdue pending settlements appear on the management dashboard. The server attempts one email reminder on or after the due date to the saved Account Details email (India time). The server must be running, SMTP configured, and email enabled in Account Settings. Failures are shown in the settlements list and retried hourly; reminders cannot be guaranteed while the server is offline. Restart the backend after deployment.
+
 ## Downloadable Payslips
 
 - Employees can select a month under **Salary Breakup** and click **Download Payslip** after that month's salary is marked paid. The download is a single A4 PDF matching the supplied sample: DegreeDrishti header and logo, two-column employee details, side-by-side earnings/deductions, net pay in words, and the system-generated disclaimer.

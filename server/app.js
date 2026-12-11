@@ -86,6 +86,7 @@ function createApp(options = {}) {
     const coursesRoutes = require('./routes/courses');
     const attendanceRoutes = require('./routes/attendance');
     const salaryPaymentsRoutes = require('./routes/salaryPayments');
+    const settlementsRoutes = require('./routes/settlements');
     const adminRoutes = require('./routes/admin');
     const analyticsRoutes = require('./routes/analytics');
     const admissionReportsRoutes = require('./routes/admission-reports');
@@ -119,6 +120,7 @@ function createApp(options = {}) {
     app.use('/api/v1/universities', authGuard, universitiesRoutes);
     app.use('/api/v1/courses', authGuard, coursesRoutes);
     app.use('/api/v1/salary-payments', authGuard, salaryPaymentsRoutes);
+    app.use('/api/v1/settlements', authGuard, settlementsRoutes);
     app.use('/api/v1/admin', adminRoutes);
     app.use('/api/v1/analytics', ...analyticsGuard, analyticsRoutes);
     app.use('/api/v1/admission-reports', authGuard, admissionReportsRoutes);
@@ -139,6 +141,7 @@ function createApp(options = {}) {
     app.use('/api/universities', authGuard, universitiesRoutes);
     app.use('/api/courses', authGuard, coursesRoutes);
     app.use('/api/salary-payments', authGuard, salaryPaymentsRoutes);
+    app.use('/api/settlements', authGuard, settlementsRoutes);
     app.use('/api/admin', adminRoutes);
     app.use('/api/analytics', ...analyticsGuard, analyticsRoutes);
     app.use('/api/admission-reports', authGuard, admissionReportsRoutes);

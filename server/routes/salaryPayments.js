@@ -102,7 +102,7 @@ async function getAttendanceSettings(db) {
     return doc || { officeStartTime: '09:00', lateThresholdMins: 10, lateDaysHalfDay: 3 };
 }
 
-async function getSalaryBreakup(db, employee, record) {
+async function getSalaryBreakup(db, employee, record, options = {}) {
     const month = parseInt(record.month, 10);
     const year = parseInt(record.year, 10);
     const monthKey = getMonthKey(month, year);
@@ -144,16 +144,25 @@ async function getSalaryBreakup(db, employee, record) {
     const cycle = salaryCycleUtils.getSalaryCycleForMonth(monthKey, employee.hireDate);
     const monthStart = cycle ? cycle.cycleStart : new Date(year, month - 1, 1);
     const monthEnd = cycle ? cycle.cycleEnd : new Date(year, month, 0);
+    if (options.endDate) {
+        const cutoff = parseDateOnly(options.endDate);
+        if (!cutoff || cutoff < monthStart || cutoff > monthEnd) throw new Error('Invalid settlement cutoff');
+        monthEnd.setTime(cutoff.getTime());
+    }
     monthEnd.setHours(23, 59, 59, 999);
-    const cycleStartStr = monthStart.toISOString().split('T')[0];
-    const cycleEndStr = monthEnd.toISOString().split('T')[0];
+    const formatLocalDate = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    const cycleStartStr = options.settlement ? formatLocalDate(monthStart) : monthStart.toISOString().split('T')[0];
+    const cycleEndStr = options.settlement ? formatLocalDate(monthEnd) : monthEnd.toISOString().split('T')[0];
 
     let effectiveGross = grossSalary;
     let joiningDays = 0;
+    const calendarDays = (start, end) => Math.round((Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+        Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86400000) + 1;
     // New policy: recurring salary cycle is always month start -> month end.
     // Joining date affects only first-month salary proration.
-    if (cycle?.isFirstSalaryMonth) {
-        joiningDays = cycle.proratedDays;
+    if (cycle?.isFirstSalaryMonth || options.endDate) {
+        joiningDays = options.settlement ? calendarDays(monthStart, monthEnd) :
+            options.endDate ? salaryCycleUtils.diffDaysInclusive(monthStart, monthEnd) : cycle.proratedDays;
         effectiveGross = Math.round(dailyRate * joiningDays * 100) / 100;
     }
 
@@ -198,6 +207,9 @@ async function getSalaryBreakup(db, employee, record) {
 
     let unpaidLeaveDays = 0;
     for (const leave of leaves) {
+        if (options.settlement && leave.sandwichDays && (leave.startDate < cycleStartStr || leave.endDate > cycleEndStr)) {
+            throw new Error('A leave with sandwich days crosses a settlement period boundary; HR must reconcile it before calculating F&F.');
+        }
         const ls = parseDateOnly(leave.startDate);
         const le = parseDateOnly(leave.endDate);
         if (!ls || !le) continue;
@@ -207,7 +219,7 @@ async function getSalaryBreakup(db, employee, record) {
             if (leave.halfDay === true || leave.leaveType === 'Half Day') {
                 unpaidLeaveDays += 0.5;
             } else {
-                unpaidLeaveDays += Math.floor((oe - os) / 86400000) + 1;
+                unpaidLeaveDays += options.settlement ? calendarDays(os, oe) : Math.floor((oe - os) / 86400000) + 1;
                 unpaidLeaveDays += leave.sandwichDays || 0;
             }
         }
@@ -520,3 +532,4 @@ router.delete('/', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.getSalaryBreakup = getSalaryBreakup;
