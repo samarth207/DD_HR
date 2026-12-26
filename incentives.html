@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
+        .main-content { min-width: 0; }
+
         .incentive-tabs {
             display: flex;
             gap: 10px;
@@ -46,6 +48,92 @@
 
         .tab-content.active {
             display: block;
+        }
+
+        .salary-advances {
+            margin-bottom: 20px;
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            box-shadow: var(--shadow);
+            overflow: hidden;
+        }
+        .salary-advances > summary {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding: 18px 20px;
+            cursor: pointer;
+            list-style: none;
+        }
+        .salary-advances > summary::-webkit-details-marker { display: none; }
+        .salary-advances > summary:hover { background: #f8fafc; }
+        .salary-advances > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -3px; }
+        .advance-icon {
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            flex-shrink: 0;
+            border-radius: 10px;
+            background: #eef2ff;
+            color: var(--primary-color);
+        }
+        .advance-heading { flex: 1; min-width: 0; }
+        .advance-heading strong { display: block; font-size: 15px; color: var(--text-primary); }
+        .advance-heading small { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+        .advance-chevron { color: var(--text-secondary); transition: transform .2s; }
+        .salary-advances[open] .advance-chevron { transform: rotate(180deg); }
+        .advance-content { padding: 20px; border-top: 1px solid var(--border-color); }
+        .advance-form {
+            display: grid;
+            grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+            align-items: end;
+            gap: 16px;
+        }
+        .advance-field label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+        .advance-field input, .advance-field select {
+            width: 100%;
+            height: 42px;
+            padding: 9px 12px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            background: #fff;
+            color: var(--text-primary);
+            font: inherit;
+            font-size: 13px;
+        }
+        .advance-field input:focus, .advance-field select:focus {
+            outline: 2px solid #c7d2fe;
+            border-color: var(--primary-color);
+        }
+        .advance-form .btn { min-height: 42px; justify-content: center; }
+        .advance-note { margin-top: 12px; color: var(--text-secondary); font-size: 12px; }
+        #salaryAdvanceStatus:not(:empty) {
+            margin-top: 14px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: #f1f5f9;
+            font-size: 13px;
+        }
+        .advance-history-title { margin: 22px 0 10px; font-size: 13px; font-weight: 600; }
+        .advance-history { overflow-x: auto; border: 1px solid var(--border-color); border-radius: 8px; }
+        .advance-table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; font-size: 12px; }
+        .advance-table th { background: #f8fafc; color: var(--text-secondary); font-weight: 600; white-space: nowrap; }
+        .advance-table th, .advance-table td { padding: 12px 14px; border-bottom: 1px solid var(--border-color); }
+        .advance-table tbody tr:last-child td { border-bottom: 0; }
+        .advance-table tbody tr:hover { background: #fafbff; }
+        .advance-table th:nth-child(4), .advance-table td:nth-child(4) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .advance-table td:nth-child(4) { font-weight: 600; }
+        .advance-status { display: inline-block; padding: 4px 8px; border-radius: 6px; background: #ecfdf5; color: #047857; font-size: 11px; font-weight: 600; }
+        .advance-status.pending { background: #fffbeb; color: #92400e; }
+        .advance-remove { border: 1px solid #fecaca; border-radius: 6px; padding: 5px 9px; background: #fff; color: #b91c1c; cursor: pointer; font: inherit; }
+        .advance-remove:hover { background: #fef2f2; }
+        .advance-remove:disabled { opacity: .5; cursor: wait; }
+        .advance-empty { padding: 24px; text-align: center; color: var(--text-secondary); font-size: 13px; }
+        @media (max-width: 760px) {
+            .advance-form { grid-template-columns: 1fr; }
+            .salary-advances > summary, .advance-content { padding: 16px; }
         }
 
         .summary-cards {
@@ -466,6 +554,31 @@
             <div id="salary-tab" class="tab-content">
                 <!-- Salary-due-tomorrow reminders (populated by JS) -->
                 <div id="salaryDueReminderBanner" style="display:none;margin-bottom:18px;"></div>
+
+                <details class="salary-advances">
+                    <summary>
+                        <span class="advance-icon"><i class="fas fa-hand-holding-usd" aria-hidden="true"></i></span>
+                        <span class="advance-heading"><strong>Salary Advances</strong><small>Record advances and review recovery history</small></span>
+                        <i class="fas fa-chevron-down advance-chevron" aria-hidden="true"></i>
+                    </summary>
+                    <div class="advance-content">
+                        <form id="salaryAdvanceForm" class="advance-form">
+                            <div class="advance-field">
+                                <label for="advanceEmployee">Employee</label>
+                                <select id="advanceEmployee" required><option value="">Select employee</option></select>
+                            </div>
+                            <div class="advance-field">
+                                <label for="advanceAmount">Amount (INR)</label>
+                                <input id="advanceAmount" type="number" min="0.01" step="0.01" placeholder="0.00" required aria-describedby="advanceNote">
+                            </div>
+                            <button class="btn btn-primary" type="submit"><i class="fas fa-plus" aria-hidden="true"></i> Record Advance</button>
+                        </form>
+                        <p id="advanceNote" class="advance-note">For money already advanced. Recovery is deducted from the current month's salary.</p>
+                        <p id="salaryAdvanceStatus" role="status"></p>
+                        <h4 class="advance-history-title">Advance history</h4>
+                        <div id="salaryAdvanceList" class="advance-history"></div>
+                    </div>
+                </details>
 
                 <div class="summary-cards">
                     <div class="summary-card">

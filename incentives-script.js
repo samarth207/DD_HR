@@ -165,6 +165,7 @@ function switchTab(tabName, event) {
             break;
         case 'salary':
             loadSalaryCrediting();
+            loadSalaryAdvances();
             break;
     }
 }
@@ -1088,9 +1089,10 @@ async function markSalaryPaid(employeeId, employeeName, month, grossSalary, dedu
         addLog('salary', `Salary credited to ${employeeName} for ${month}: ${formatRupees(netSalary)} (Gross: ${formatRupees(grossSalary)}, Deductions: ${formatRupees(deductions)})`);
         showNotification('Salary marked as paid!', 'success');
         await loadSalaryCrediting();
+        await loadSalaryAdvances();
     } catch (error) {
         console.error('Error marking salary as paid:', error);
-        showNotification('Failed to mark salary as paid', 'error');
+        showNotification(error.message || 'Failed to mark salary as paid', 'error');
     }
 }
 
@@ -1155,6 +1157,87 @@ function toggleSalaryDetails(cardId) {
     const isOpen = details.style.display !== 'none';
     details.style.display = isOpen ? 'none' : 'block';
     if (chevron) chevron.style.transform = isOpen ? '' : 'rotate(180deg)';
+}
+
+async function loadSalaryAdvances() {
+    const status = document.getElementById('salaryAdvanceStatus');
+    const list = document.getElementById('salaryAdvanceList');
+    try {
+        const [employees, response] = await Promise.all([
+            loadEmployees(), fetch(`${API_BASE_URL}/salary-payments/advances`)
+        ]);
+        if (!response.ok) {
+            const body = await response.json();
+            throw new Error(body.error || 'Failed to load advances');
+        }
+        const advances = await response.json();
+        const select = document.getElementById('advanceEmployee');
+        const selected = select.value;
+        select.replaceChildren(new Option('Select employee', ''));
+        employees.filter(employee => employee.status === 'Active').forEach(employee => {
+            select.add(new Option(`${employee.firstName || ''} ${employee.lastName || ''} (${employee.id})`, employee.id));
+        });
+        select.value = selected;
+        list.replaceChildren();
+        if (!advances.length) {
+            const empty = document.createElement('p');
+            empty.className = 'advance-empty';
+            empty.textContent = 'No salary advances recorded yet.';
+            list.appendChild(empty);
+        } else {
+            const table = document.createElement('table');
+            table.className = 'advance-table';
+            table.setAttribute('aria-label', 'Salary advance history');
+            const header = table.createTHead().insertRow();
+            ['Employee', 'Recorded on', 'Salary month', 'Amount', 'Recovery status', 'Action'].forEach(label => {
+                const th = document.createElement('th');
+                th.scope = 'col';
+                th.textContent = label;
+                header.appendChild(th);
+            });
+            const body = table.createTBody();
+            for (const advance of advances) {
+                const employee = employees.find(item => item.id === advance.employeeId);
+                const row = body.insertRow();
+                const name = employee ? `${employee.firstName || ''} ${employee.lastName || ''} (${advance.employeeId})` : `Employee ${advance.employeeId}`;
+                [name, advance.date, advance.month, formatRupees(advance.amount)].forEach(value => {
+                    row.insertCell().textContent = value;
+                });
+                const badge = document.createElement('span');
+                badge.className = advance.status === 'Pending' ? 'advance-status pending' : 'advance-status';
+                badge.textContent = advance.status;
+                row.insertCell().appendChild(badge);
+                if (advance.status === 'Pending') {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'advance-remove';
+                    button.textContent = 'Remove';
+                    button.setAttribute('aria-label', `Remove advance of ${formatRupees(advance.amount)} for ${name}`);
+                    button.addEventListener('click', async () => {
+                        if (!window.confirm('Remove this advance record? Only use this to correct an incorrect entry.')) return;
+                        button.disabled = true;
+                        try {
+                            const result = await fetch(`${API_BASE_URL}/salary-payments/advances/${advance.employeeId}/${advance.id}`, { method: 'DELETE' });
+                            const body = await result.json();
+                            if (!result.ok) throw new Error(body.error || 'Failed to remove advance');
+                            await loadSalaryAdvances();
+                            await loadSalaryCrediting();
+                        } catch (error) {
+                            status.textContent = error.message;
+                            button.disabled = false;
+                        }
+                    });
+                    row.insertCell().appendChild(button);
+                } else row.insertCell();
+            }
+            list.appendChild(table);
+        }
+        status.textContent = '';
+    } catch (error) {
+        console.error('Failed to load salary advances:', error);
+        list.replaceChildren();
+        status.textContent = error.message;
+    }
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1243,6 +1326,7 @@ async function loadSalaryCrediting() {
 
         const totalEarnings = Number(payrollPreview.totalEarnings) || 0;
         const totalDeductionsAmt = Number(payrollPreview.totalDeductions) || 0;
+        const advanceDeduction = Number(payrollPreview.advanceDeduction) || 0;
         const netSalary = Number(payrollPreview.netSalary) || 0;
         
         const paymentStatus = await getSalaryPaymentStatus(emp.id, month);
@@ -1275,11 +1359,11 @@ async function loadSalaryCrediting() {
                         <div style="font-size:18px;font-weight:700;color:${paymentStatus.paid ? '#38ef7d' : '#667eea'};">${formatRupees(netSalary)}</div>
                     </div>
                     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
-                        ${!paymentStatus.paid
+                        ${!paymentStatus.paid && !payrollPreview.advanceExceedsAvailable
                             ? `<button class="btn-sm success" onclick="event.stopPropagation();markSalaryPaid(${emp.id}, '${emp.firstName} ${emp.lastName}', '${month}', ${totalEarnings}, ${totalDeductionsAmt}, ${netSalary})">
                                 <i class="fas fa-check"></i> Mark Paid
                                </button>`
-                            : `<span style="color:#38ef7d;font-weight:600;font-size:13px;"><i class="fas fa-check-circle"></i> Paid</span>`
+                            : paymentStatus.paid ? `<span style="color:#38ef7d;font-weight:600;font-size:13px;"><i class="fas fa-check-circle"></i> Paid</span>` : '<span style="color:#b91c1c;">Advance exceeds available salary</span>'
                         }
                         <span style="font-size:11px;color:#718096;">
                             <i class="fas fa-chevron-down" id="chevron-${cardId}" style="transition:transform 0.2s;"></i> Details
@@ -1318,6 +1402,11 @@ async function loadSalaryCrediting() {
                     <div class="incentive-box">
                         <label>LOP (${lopDays}d)</label>
                         <div class="value" style="color:#f5576c;">- ${formatRupees(lopDeduction)}</div>
+                    </div>` : ''}
+                    ${advanceDeduction > 0 ? `
+                    <div class="incentive-box">
+                        <label>Salary Advance</label>
+                        <div class="value" style="color:#f5576c;">- ${formatRupees(advanceDeduction)}</div>
                     </div>` : ''}
                     <div class="incentive-box">
                         <label>Net Payable</label>
@@ -1368,6 +1457,29 @@ async function loadSalaryCrediting() {
 
 // Initialize page
 document.addEventListener('DOMContentLoaded', async function() {
+    document.getElementById('salaryAdvanceForm').addEventListener('submit', async event => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector('button[type="submit"]');
+        const status = document.getElementById('salaryAdvanceStatus');
+        button.disabled = true;
+        try {
+            const response = await fetch(`${API_BASE_URL}/salary-payments/advances`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ employeeId: Number(document.getElementById('advanceEmployee').value), amount: Number(document.getElementById('advanceAmount').value) })
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Failed to record advance');
+            document.getElementById('advanceAmount').value = '';
+            await loadSalaryAdvances();
+            await loadSalaryCrediting();
+            status.textContent = 'Advance recorded.';
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    });
     checkDBStatus();
     initializeMonthFilters();
     initializeSalaryMonthFilters();

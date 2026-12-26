@@ -7,6 +7,8 @@ const salaryCycleUtils = require('../../salary-cycle-utils');
 const { salaryForMonth, hasSalaryBreakupForMonth } = require('../utils/salary-history');
 const salaryBreakupUtils = require('../../salary-breakup-utils');
 const { buildPayslipModel, createPayslipPdf, employeeDetails, payslipFilename } = require('../utils/payslip');
+const { randomUUID } = require('crypto');
+const { indiaToday, withPayrollLock, advancesForMonth, sumAdvances } = require('../utils/salary-advances');
 
 const DB_UNAVAILABLE = { error: 'Database not connected', dbUnavailable: true };
 
@@ -33,6 +35,98 @@ router.use((req, res, next) => {
     }
 
     return res.status(403).json({ error: 'Forbidden' });
+});
+
+router.get('/advances', async (req, res) => {
+    if (!isDBConnected()) return res.status(503).json(DB_UNAVAILABLE);
+    try {
+        const db = getDB();
+        const ledgers = await db.collection('salaryAdvanceLedgers').find({ 'advances.0': { $exists: true } }).toArray();
+        const records = [];
+        for (const ledger of ledgers) {
+            const settlement = await db.collection('settlements').findOne({ _id: ledger._id, status: 'paid' });
+            for (const advance of ledger.advances) {
+                const [year, month] = advance.month.split('-').map(Number);
+                const [modern, legacy] = await Promise.all([
+                    db.collection('salaryPayments').findOne({ employeeId: ledger._id, month, year }),
+                    db.collection('salary_payments').findOne({ key: `${advance.month}_${ledger._id}`, paid: true })
+                ]);
+                records.push({ ...advance, employeeId: ledger._id, amount: advance.amountPaise / 100,
+                    status: modern || legacy ? 'Deducted in payroll' : settlement ? 'Included in final settlement' : 'Pending' });
+            }
+        }
+        res.json(records.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    } catch (error) {
+        console.error('Failed to list salary advances:', error);
+        res.status(500).json({ error: 'Failed to load salary advances' });
+    }
+});
+
+router.post('/advances', async (req, res) => {
+    if (!isDBConnected()) return res.status(503).json(DB_UNAVAILABLE);
+    const employeeId = Number(req.body.employeeId);
+    const amount = req.body.amount;
+    const paise = Math.round(amount * 100);
+    if (!Number.isSafeInteger(employeeId) || employeeId < 1 || typeof amount !== 'number' ||
+        !Number.isSafeInteger(paise) || paise <= 0 || Math.abs(amount * 100 - paise) > 1e-7) {
+        return res.status(400).json({ error: 'Select an employee and enter a positive amount with at most two decimal places.' });
+    }
+    try {
+        const db = getDB();
+        const result = await withPayrollLock(db, employeeId, async () => {
+            const date = indiaToday();
+            const monthKey = date.slice(0, 7);
+            const [year, month] = monthKey.split('-').map(Number);
+            const [employee, modern, legacy, settlement] = await Promise.all([
+                getEmployeeById(db, employeeId),
+                db.collection('salaryPayments').findOne({ employeeId, month, year }),
+                db.collection('salary_payments').findOne({ key: `${monthKey}_${employeeId}`, paid: true }),
+                db.collection('settlements').findOne({ _id: employeeId, status: 'paid' })
+            ]);
+            if (!employee) return { status: 404, body: { error: 'Employee not found' } };
+            if (employee.status !== 'Active') return { status: 409, body: { error: 'Salary advances can only be recorded for active employees.' } };
+            if (modern || legacy || settlement) return { status: 409, body: { error: 'Salary or final settlement is already paid; reconcile this advance manually.' } };
+            const existing = await advancesForMonth(db, employeeId, monthKey);
+            if (!Number.isSafeInteger(Math.round(sumAdvances(existing) * 100) + paise)) {
+                return { status: 400, body: { error: 'Total advance amount is too large.' } };
+            }
+            const advance = { id: randomUUID(), date, month: monthKey, amountPaise: paise,
+                createdAt: new Date().toISOString(), recordedBy: req.auth?.role || 'management' };
+            await db.collection('salaryAdvanceLedgers').updateOne({ _id: employeeId }, { $push: { advances: advance } });
+            return { status: 201, body: { success: true, advance: { ...advance, employeeId, amount } } };
+        });
+        return res.status(result.status).json(result.body);
+    } catch (error) {
+        console.error('Failed to record salary advance:', error);
+        res.status(error.status || 500).json({ error: error.status ? error.message : 'Failed to record salary advance' });
+    }
+});
+
+router.delete('/advances/:employeeId/:id', async (req, res) => {
+    if (!isDBConnected()) return res.status(503).json(DB_UNAVAILABLE);
+    const employeeId = Number(req.params.employeeId);
+    if (!Number.isSafeInteger(employeeId) || employeeId < 1) return res.status(400).json({ error: 'Invalid employee' });
+    try {
+        const db = getDB();
+        const result = await withPayrollLock(db, employeeId, async () => {
+            const ledger = await db.collection('salaryAdvanceLedgers').findOne({ _id: employeeId });
+            const advance = ledger.advances.find(item => item.id === req.params.id);
+            if (!advance) return { status: 404, body: { error: 'Advance not found' } };
+            const [year, month] = advance.month.split('-').map(Number);
+            const [modern, legacy, settlement] = await Promise.all([
+                db.collection('salaryPayments').findOne({ employeeId, month, year }),
+                db.collection('salary_payments').findOne({ key: `${advance.month}_${employeeId}`, paid: true }),
+                db.collection('settlements').findOne({ _id: employeeId, status: 'paid' })
+            ]);
+            if (modern || legacy || settlement) return { status: 409, body: { error: 'A paid payroll or final settlement prevents changes to this advance.' } };
+            await db.collection('salaryAdvanceLedgers').updateOne({ _id: employeeId }, { $pull: { advances: { id: advance.id } } });
+            return { status: 200, body: { success: true } };
+        });
+        return res.status(result.status).json(result.body);
+    } catch (error) {
+        console.error('Failed to delete salary advance:', error);
+        res.status(error.status || 500).json({ error: error.status ? error.message : 'Failed to delete salary advance' });
+    }
 });
 
 // Download only saved, paid payroll. Never recalculate historical attendance or earnings.
@@ -264,11 +358,14 @@ async function getSalaryBreakup(db, employee, record, options = {}) {
         });
     const dailyBonusTotal = visibleDailyBonuses.reduce((sum, bonus) => sum + (parseFloat(bonus.amount) || 0), 0);
 
-    const advanceDeduction = 0;
+    const advances = !options.settlement && !payRecord ? await advancesForMonth(db, employee.id, monthKey) : [];
+    const advanceDeduction = sumAdvances(advances);
 
     const totalEarnings = effectiveGross + monthlyIncentive + dailyBonusTotal;
-    const totalDeductions = unpaidLeaveDeduction + lateAttendanceDeduction;
-    const netSalary = Math.max(0, totalEarnings - totalDeductions);
+    const totalDeductions = Math.round((unpaidLeaveDeduction + lateAttendanceDeduction + advanceDeduction) * 100) / 100;
+    const netSalary = Math.max(0, Math.round((totalEarnings - totalDeductions) * 100) / 100);
+    const advanceExceedsAvailable = advanceDeduction > 0 &&
+        Math.round((totalEarnings - unpaidLeaveDeduction - lateAttendanceDeduction) * 100) < Math.round(advanceDeduction * 100);
 
     // Unified salary period model for reports/salary slip rendering.
     const salaryPeriod = {
@@ -303,6 +400,8 @@ async function getSalaryBreakup(db, employee, record, options = {}) {
         monthlyIncentive,
         dailyBonusTotal,
         advanceDeduction,
+        advanceIds: advances.map(advance => advance.id),
+        advanceExceedsAvailable,
         totalEarnings,
         totalDeductions,
         netSalary,
@@ -345,6 +444,7 @@ async function sendSalaryPaidNotification(record, employee, breakup) {
         `Daily Bonuses: ${formatRupees(breakup.dailyBonusTotal)}`,
         `Unpaid Leave Deduction: -${formatRupees(breakup.unpaidLeaveDeduction)}`,
         `Late Attendance Deduction: -${formatRupees(breakup.lateAttendanceDeduction)}`,
+        `Salary Advance Deduction: -${formatRupees(breakup.advanceDeduction)}`,
         `LOP Days: ${breakup.lopDays}`,
         `LOP Deduction (included in leave + late): -${formatRupees(breakup.lopDeduction)}`,
         `Total Deductions: -${formatRupees(breakup.totalDeductions)}`,
@@ -421,12 +521,20 @@ router.post('/', async (req, res) => {
             year:  parseInt(year),
             paidAt: new Date().toISOString()
         };
+        const result = await withPayrollLock(db, record.employeeId, async () => {
         const employee = await getEmployeeById(db, record.employeeId);
         if (!employee) {
-            return res.status(404).json({ error: 'Employee not found' });
+            return { status: 404, body: { error: 'Employee not found' } };
         }
 
         const breakup = await getSalaryBreakup(db, employee, record);
+        const advances = await advancesForMonth(db, record.employeeId, getMonthKey(record.month, record.year));
+        if (advances.length && await db.collection('settlements').findOne({ _id: record.employeeId, status: 'paid' })) {
+            return { status: 409, body: { error: 'Final settlement is already paid. Reconcile this salary and advance manually.' } };
+        }
+        if (breakup.advanceExceedsAvailable) {
+            return { status: 409, body: { error: 'Salary advances exceed the available salary. Correct the advance before processing payroll.' } };
+        }
         if (!breakup.payslipEmployee) breakup.payslipEmployee = employeeDetails(employee);
         const monthKey = breakup.monthKey;
         const legacyKey = `${monthKey}_${record.employeeId}`;
@@ -500,9 +608,11 @@ router.post('/', async (req, res) => {
 
         await sendSalaryPaidNotification(record, employee, breakup);
 
-        res.status(201).json({ success: true, record, salaryPeriod: breakup?.salaryPeriod || null, breakup });
+        return { status: 201, body: { success: true, record, salaryPeriod: breakup?.salaryPeriod || null, breakup } };
+        });
+        res.status(result.status).json(result.body);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 
@@ -519,15 +629,22 @@ router.delete('/', async (req, res) => {
         const monthKey = `${yearNum}-${String(monthNum).padStart(2, '0')}`;
         const legacyKey = `${monthKey}_${employeeIdNum}`;
 
+        const result = await withPayrollLock(db, employeeIdNum, async () => {
+        const advances = await advancesForMonth(db, employeeIdNum, monthKey);
+        if (advances.length && await db.collection('settlements').findOne({ _id: employeeIdNum, status: 'paid' })) {
+            return { status: 409, body: { error: 'Final settlement is already paid. Reconcile payroll manually.' } };
+        }
         await db.collection('salaryPayments').deleteOne({
             employeeId: employeeIdNum,
             month: monthNum,
             year:  yearNum
         });
         await db.collection('salary_payments').deleteOne({ key: legacyKey });
-        res.json({ success: true });
+        return { status: 200, body: { success: true } };
+        });
+        res.status(result.status).json(result.body);
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        res.status(err.status || 500).json({ error: err.message });
     }
 });
 

@@ -1521,6 +1521,7 @@ async function loadSalaryBreakup() {
         const bonusTotal = parseFloat(breakup.dailyBonusTotal) || 0;
         const lopDays = parseFloat(breakup.lopDays) || 0;
         const lopDeduction = parseFloat(breakup.lopDeduction) || 0;
+        const advanceDeduction = parseFloat(breakup.advanceDeduction) || 0;
         const net = parseFloat(breakup.netSalary) || 0;
         const isPaid = Boolean(breakup.payRecord?.paid);
         downloadButton.disabled = !isPaid;
@@ -1569,10 +1570,16 @@ async function loadSalaryBreakup() {
                 <span class="label"><i class="fas fa-calculator" style="color:var(--red);margin-right:6px;"></i>LOP Total (${lopDays}d)</span>
                 <span class="amount">- ${salaryDisplay(lopDeduction)}</span>
             </div>` : ''}
+            ${advanceDeduction > 0 ? `
+            <div class="salary-row deduction">
+                <span class="label"><i class="fas fa-wallet" style="color:var(--red);margin-right:6px;"></i>Salary Advance</span>
+                <span class="amount">- ${salaryDisplay(advanceDeduction, 2)}</span>
+            </div>` : ''}
+            ${breakup.advanceExceedsAvailable ? '<div class="salary-row deduction">Advance exceeds available salary. Contact HR.</div>' : ''}
             <div style="border-top:2px solid var(--border);margin:8px 0;"></div>
             <div class="salary-row net">
                 <span class="label" style="color:var(--text);font-weight:700;">Net Payable</span>
-                <span class="amount">${salaryDisplay(net)}</span>
+                <span class="amount">${salaryDisplay(net, advanceDeduction > 0 ? 2 : 0)}</span>
             </div>
             ${unpaidLeaveDays > 0 || halfDayAttDays > 0 ? `
             <div style="margin-top:14px;padding:12px 14px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;font-size:12px;color:#c2410c;line-height:1.7;">

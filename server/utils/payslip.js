@@ -81,11 +81,14 @@ function buildPayslipModel(employee, breakup, month, year) {
         lop !== leave + late) {
         throw new Error('Saved LOP does not match leave and late deductions. Contact HR to reconcile the paid record.');
     }
+    const advance = moneyInPaise(breakup.advanceDeduction ?? 0, 'salary advance');
     if (lop > payrollDeductions) throw new Error('Saved LOP deductions exceed total deductions. Contact HR.');
+    if (lop + advance > payrollDeductions) throw new Error('Saved salary advance exceeds remaining deductions. Contact HR.');
     if (lop > 0 || hasLopDays) {
         deductions.push({ label: `Loss of Pay / LWP${hasLopDays ? ` (${lopDays.toFixed(2)} Days)` : ''}`, amount: lop });
     }
-    if (payrollDeductions > lop) deductions.push({ label: 'Other Deductions', amount: payrollDeductions - lop });
+    if (advance > 0) deductions.push({ label: 'Salary Advance', amount: advance });
+    if (payrollDeductions > lop + advance) deductions.push({ label: 'Other Deductions', amount: payrollDeductions - lop - advance });
     const totalEarnings = earnings.reduce((sum, row) => sum + row.amount, 0);
     const totalDeductions = deductions.reduce((sum, row) => sum + row.amount, 0);
     if (Math.max(0, totalEarnings - totalDeductions) !== net ||

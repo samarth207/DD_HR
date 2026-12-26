@@ -4,6 +4,7 @@ const { getDB, isDBConnected } = require('../db');
 const { ObjectId } = require('mongodb');
 const { sendMail } = require('../utils/mailer');
 const { buildIncentiveEmail, buildIncentiveConfigEmail } = require('../utils/emailTemplates');
+const { withPayrollLock, advancesForMonth } = require('../utils/salary-advances');
 
 const DB_UNAVAILABLE = { error: 'Database not connected', dbUnavailable: true };
 
@@ -447,16 +448,24 @@ router.post('/salary-payment', async (req, res) => {
     try {
         const db = getDB();
         const { key, data } = req.body;
-        
+        const match = typeof key === 'string' && /^(\d{4}-(?:0[1-9]|1[0-2]))_([1-9]\d*)$/.exec(key);
+        if (!match || !Number.isSafeInteger(Number(match[2])) || !data || typeof data !== 'object' ||
+            (data.key !== undefined && data.key !== key)) return res.status(400).json({ error: 'Invalid salary payment key or data' });
+        const result = await withPayrollLock(db, Number(match[2]), async () => {
+        if ((await advancesForMonth(db, Number(match[2]), match[1])).length) {
+            return { status: 409, body: { error: 'Use salary crediting to process a month with salary advances.' } };
+        }
         await db.collection('salary_payments').updateOne(
             { key },
             { $set: { key, ...data, updatedAt: new Date() } },
             { upsert: true }
         );
         
-        res.json({ success: true, message: 'Salary payment saved' });
+        return { status: 200, body: { success: true, message: 'Salary payment saved' } };
+        });
+        res.status(result.status).json(result.body);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        if (!res.headersSent) res.status(error.status || 500).json({ error: error.message });
     }
 });
 

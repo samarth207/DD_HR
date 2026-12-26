@@ -83,6 +83,7 @@
         if (record.status === 'pending' && record.lastWorkingDay > indiaToday()) {
             lines.unshift('Last working day is in the future; attendance, leave and bonuses may still change.');
         }
+        if (data.advanceDeduction > 0) lines.push(`Outstanding salary advances: -${money(data.advanceDeduction)}`);
         lines.push(`Estimated total: ${money(data.total)}`);
         if (record.status === 'paid') lines.push(`Recorded payment: ${money(record.paidAmount)} on ${record.paidAt}`);
         byId('settlementBreakdown').textContent = lines.join('\n');

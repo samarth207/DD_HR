@@ -8,6 +8,7 @@ const { getDB, isDBConnected } = require('../db');
 const salaryCycleUtils = require('../../salary-cycle-utils');
 const { salaryForMonth, buildSalaryChange, withCurrentSalary } = require('../utils/salary-history');
 const salaryBreakupUtils = require('../../salary-breakup-utils');
+const { withPayrollLock } = require('../utils/salary-advances');
 
 const DB_UNAVAILABLE = { error: 'Database not connected', dbUnavailable: true };
 const MAX_SHORT_EMPLOYEE_ID = 999999;
@@ -620,8 +621,9 @@ router.delete('/:id', async (req, res) => {
         const db = getDB();
         const employeeId = parseInt(req.params.id);
 
+        const result = await withPayrollLock(db, employeeId, async () => {
         const existing = await db.collection('employees').findOne({ id: employeeId });
-        if (!existing) return res.status(404).json({ error: 'Employee not found' });
+        if (!existing) return { status: 404, body: { error: 'Employee not found' } };
 
         // Cascade deletes — run in parallel for speed
         await Promise.all([
@@ -633,6 +635,7 @@ router.delete('/:id', async (req, res) => {
             db.collection('daily_bonuses').deleteMany({ employeeId }),
             // Salary advances
             db.collection('salary_advances').deleteMany({ employeeId }),
+            db.collection('salaryAdvanceLedgers').updateOne({ _id: employeeId }, { $set: { advances: [] } }),
             // Salary payments (dedicated collection)
             db.collection('salary_payments').deleteMany({ employeeId }),
             // Modern salary payments collection
@@ -657,9 +660,11 @@ router.delete('/:id', async (req, res) => {
             require('fs').rmSync(uploadsDir, { recursive: true, force: true });
         } catch (_) { /* non-critical */ }
 
-        res.json({ success: true, message: 'Employee and all related data deleted' });
+        return { status: 200, body: { success: true, message: 'Employee and all related data deleted' } };
+        });
+        res.status(result.status).json(result.body);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(error.status || 500).json({ error: error.message });
     }
 });
 

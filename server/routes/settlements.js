@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { getDB, isDBConnected } = require('../db');
 const { getSalaryBreakup } = require('./salaryPayments');
 const cycles = require('../../salary-cycle-utils');
+const { withPayrollLock, outstandingAdvances, sumAdvances } = require('../utils/salary-advances');
 
 const router = express.Router();
 router.use((req, res, next) => {
@@ -68,7 +69,13 @@ async function estimate(db, employee, lastWorkingDay) {
         }
         monthKey = cycles.addMonths(monthKey, 1);
     }
-    const result = { periods, total: Math.round(total * 100) / 100 };
+    const advances = await outstandingAdvances(db, employee.id);
+    const advanceDeduction = sumAdvances(advances);
+    if (Math.round(advanceDeduction * 100) > Math.round(total * 100)) {
+        throw new Error('Outstanding salary advances exceed the settlement estimate; reconcile manually.');
+    }
+    const result = { periods, advanceDeduction, advanceIds: advances.map(advance => advance.id),
+        total: Math.round((total - advanceDeduction) * 100) / 100 };
     result.fingerprint = crypto.createHash('sha256').update(JSON.stringify(result)).digest('hex');
     return result;
 }
@@ -163,22 +170,25 @@ router.post('/:id/pay', async (req, res) => {
     }
     try {
         const db = getDB();
+        const outcome = await withPayrollLock(db, id, async () => {
         const record = await db.collection('settlements').findOne({ _id: id });
-        if (!record) return res.status(404).json({ error: 'Settlement not found' });
-        if (record.status !== 'pending') return res.status(409).json({ error: 'Settlement is already paid' });
+        if (!record) return { status: 404, body: { error: 'Settlement not found' } };
+        if (record.status !== 'pending') return { status: 409, body: { error: 'Settlement is already paid' } };
         const employee = await db.collection('employees').findOne({ id });
-        if (!employee) return res.status(409).json({ error: 'Employee no longer exists; reconcile this settlement manually' });
+        if (!employee) return { status: 409, body: { error: 'Employee no longer exists; reconcile this settlement manually' } };
         const calculation = await estimate(db, employee, record.lastWorkingDay);
-        if (calculation.total !== expectedTotal || calculation.fingerprint !== fingerprint) return res.status(409).json({ error: 'The payroll estimate changed. Reopen the settlement and review it before recording payment.' });
+        if (calculation.total !== expectedTotal || calculation.fingerprint !== fingerprint) return { status: 409, body: { error: 'The payroll estimate changed. Reopen the settlement and review it before recording payment.' } };
         const result = await db.collection('settlements').updateOne(
             { _id: id, status: 'pending', lastWorkingDay: record.lastWorkingDay },
             { $set: { status: 'paid', paidAt: new Date().toISOString(), paidAmount: amount, estimate: calculation, paidBy: req.auth?.role || 'management' } }
         );
-        if (!result.modifiedCount) return res.status(409).json({ error: 'Settlement was already paid; reload the page' });
-        res.json({ success: true });
+        if (!result.modifiedCount) return { status: 409, body: { error: 'Settlement was already paid; reload the page' } };
+        return { status: 200, body: { success: true } };
+        });
+        res.status(outcome.status).json(outcome.body);
     } catch (error) {
         console.error('Failed to record settlement payment:', error);
-        res.status(500).json({ error: `Failed to record payment: ${error.message}` });
+        if (!res.headersSent) res.status(error.status || 500).json({ error: `Failed to record payment: ${error.message}` });
     }
 });
 
